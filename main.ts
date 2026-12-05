@@ -4,7 +4,7 @@
 // summary the judge reads. Outside the grader, MAKEFUN_OUTPUT_DIR stands in
 // for /output:  mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
@@ -31,16 +31,39 @@ const caps: DossierCaps = {
 };
 
 try {
-  writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps));
+  validateScreenshots(join(out, 'screenshots'));
+  const dossierPath = join(out, 'dossier.json');
+  writeFileSync(dossierPath, buildDossier(out, caps));
   const shots = readdirSync(join(out, 'screenshots')).filter((n) => !n.startsWith('.'));
   const gameBytes = treeBytes(join(out, 'game'));
-  console.log(`Word Forge handed in: ${shots.length} screenshots, game/ ${gameBytes} bytes, dossier.json written.`);
+  const dossierText = JSON.parse(readFileSync(dossierPath, 'utf8'));
+  const textBytes = Buffer.byteLength(dossierText.text ?? '', 'utf8');
+  console.log(`Word Forge handed in: ${shots.length} screenshots, game/ ${gameBytes} bytes, dossier.json written (dossier text ${textBytes} bytes, cap ${caps.text_max_bytes}).`);
 } catch (err) {
   if (err instanceof DossierError) {
     console.error(`main.ts: no dossier.json written: ${err.message}`);
     process.exitCode = 1;
   } else {
     throw err;
+  }
+}
+
+// Pre-flight: every screenshot must be a real JPEG or PNG inside the gate's
+// size cap, or the hand-in fails here with the file named instead of dying
+// inside buildDossier with a bare cap error.
+function validateScreenshots(dir: string): void {
+  const maxBytes = 262144;
+  for (const name of readdirSync(dir).filter((n) => !n.startsWith('.'))) {
+    const path = join(dir, name);
+    const bytes = readFileSync(path);
+    if (bytes.length > maxBytes) {
+      throw new Error(`screenshot ${name} is ${bytes.length} bytes, over the ${maxBytes} cap`);
+    }
+    const isJpeg = bytes.length > 2 && bytes[0] === 0xff && bytes[1] === 0xd8;
+    const isPng = bytes.length > 3 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+    if (!isJpeg && !isPng) {
+      throw new Error(`screenshot ${name} is not a JPEG or PNG file`);
+    }
   }
 }
 
